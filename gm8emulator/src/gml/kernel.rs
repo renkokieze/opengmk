@@ -7075,19 +7075,38 @@ impl Game {
         unimplemented!("Called unimplemented kernel function show_menu_pos")
     }
 
-    // Input boxes answer with their default.
+    // Input boxes: in the browser the page answers them (gm8.onmessage, kind 2, given the default);
+    // elsewhere, or cancelled, they answer with their default.
     pub fn get_integer(&mut self, args: &[Value]) -> gml::Result<Value> {
         let (text, default) = expect_args!(args, [any, any])?;
-        let text = self.decode_str(text.repr().as_ref()).into_owned();
-        self.message_box(2, &text);
-        Ok(default)
+        match self.ask_string(&text, &default) {
+            Some(answer) => Ok(answer.trim().parse::<f64>().map(Value::from).unwrap_or(default)),
+            None => Ok(default),
+        }
     }
 
     pub fn get_string(&mut self, args: &[Value]) -> gml::Result<Value> {
         let (text, default) = expect_args!(args, [any, any])?;
+        match self.ask_string(&text, &default) {
+            Some(answer) => Ok(self.encode_str_maybe(&answer).map(|s| Value::from(s.as_ref())).unwrap_or(default)),
+            None => Ok(default),
+        }
+    }
+
+    fn ask_string(&mut self, text: &Value, default: &Value) -> Option<String> {
         let text = self.decode_str(text.repr().as_ref()).into_owned();
-        self.message_box(2, &text);
-        Ok(default)
+        #[cfg(target_os = "emscripten")]
+        {
+            let default = self.decode_str(default.repr().as_ref()).into_owned();
+            println!("[get_string] {}", text);
+            return crate::web::ask_string(&text, &default)
+        }
+        #[allow(unreachable_code)]
+        {
+            let _ = default;
+            self.message_box(2, &text);
+            None
+        }
     }
 
     pub fn get_color(&mut self, _args: &[Value]) -> gml::Result<Value> {

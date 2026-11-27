@@ -10,6 +10,9 @@
   ?exe=<name>  the game's .exe inside base (default SPOOKY.exe)
   ?autostart   start as soon as the runtime is ready (tests; sound needs a click unless the
                browser allows autoplay)
+
+  Source: OpenGMK (GPL-2.0-only, see LICENCE.md), its web port on https://github.com/renkokieze/opengmk,
+  branch web (web/build.sh, web/gm8web.lib.js, gm8emulator/src/web.rs).
 -->
 <html lang="en">
 <head>
@@ -60,8 +63,9 @@
     mouseAt(x, y) { if (gm8.state === 'running') lib().mouseAt(x, y); },        // canvas pixels
     mouseButton(b, down) { if (gm8.state === 'running') lib().mouseButton(b, down); }, // 0 left 1 middle 2 right
     wheel(dy) { if (gm8.state === 'running') lib().wheel(dy); },
-    // show_message (kind 0), show_question (1), get_string (2): return the answer or a Promise of it.
-    // Unset: logged, answered 1 (yes) / the default text.
+    // (kind, text, default): show_message (kind 0), show_question (1: truthy = yes), get_string and
+    // get_integer (2: a string, null = cancel); return the answer or a Promise of it.
+    // Unset: logged, answered 1 (yes) / the default (a browser dialog when the page is opened on its own).
     onmessage: null,
     // how much of the game's files came over the network
     stats() { const l = lib(); return l ? { files: l.fetched, bytes: l.fetchedBytes } : null; },
@@ -104,20 +108,26 @@
     if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
     const total = +r.headers.get('content-length') || 0;
     gm8.progress = { loaded: 0, total };
-    if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
-    const out = new Uint8Array(total);
+    if (!r.body) return new Uint8Array(await r.arrayBuffer());
+    // (content-length is the size sent: a compressed reply's is smaller than the file, and the
+    // buffer grows past it; with none, progress.total stays 0)
+    let out = new Uint8Array(total || 1 << 24);
     const reader = r.body.getReader();
     let at = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (at + value.length > out.length) throw new Error(`${url}: longer than its content-length`);
+      if (at + value.length > out.length) {
+        const more = new Uint8Array(Math.max(out.length * 2, at + value.length));
+        more.set(out.subarray(0, at));
+        out = more;
+      }
       out.set(value, at);
       at += value.length;
       gm8.progress.loaded = at;
-      show(`Fetching ${exe} ${Math.round(at / total * 100)}%`);
+      if (total) show(`Fetching ${exe} ${Math.round(Math.min(1, at / total) * 100)}%`);
     }
-    return at === total ? out : out.subarray(0, at);
+    return at === out.length ? out : out.subarray(0, at);
   }
 
   // Files the game writes that aren't its own (its save) live under /save, in IndexedDB.
@@ -137,9 +147,15 @@
     canvas,
     gm8BaseUrl: new URL(base, location.href).href,
     gm8Volume: 1,
-    gm8OnMessage: (kind, text) => {
+    // kind 2 (get_string) gets the default too and answers with a string, null = cancelled
+    gm8OnMessage: (kind, text, def) => {
       console.log(`[gm8 ${['message', 'question', 'get_string'][kind] || kind}] ${text}`);
-      return gm8.onmessage ? gm8.onmessage(kind, text) : 1;
+      if (gm8.onmessage) return gm8.onmessage(kind, text, def);
+      if (!solo) return kind === 2 ? def : 1;
+      if (kind === 2) return prompt(text, def);
+      if (kind === 1) return confirm(text) ? 1 : 0;
+      alert(text);
+      return 1;
     },
     gm8PointerLock: solo,
     print: (s) => console.log('[gm8]', s),
@@ -154,8 +170,9 @@
       else if (solo) canvas.addEventListener('click', () => gm8.start(), { once: true });
     },
   };
+  // (state 'failed' with this status is final: the runtime isn't even fetched)
   if (typeof WebAssembly.Suspending !== 'function') fail('This browser lacks WebAssembly JSPI');
+  else document.head.appendChild(Object.assign(document.createElement('script'), { src: 'gm8emulator.js', async: true }));
 </script>
-<script async src="gm8emulator.js"></script>
 </body>
 </html>

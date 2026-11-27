@@ -11,6 +11,7 @@ unsafe extern "C" {
     fn gm8_display_mouse_set(x: i32, y: i32);
     fn gm8_window_mouse_set(x: i32, y: i32);
     fn gm8_message(kind: i32, text: *const u8, len: usize) -> i32;
+    fn gm8_message_answer(out: *mut u8, out_cap: usize) -> i32;
 }
 
 /// Sleeps by giving control back to the browser (it draws the canvas and runs events meanwhile).
@@ -64,4 +65,26 @@ pub fn window_mouse_set(x: i32, y: i32) {
 /// (for questions: 1 yes / 0 no, default 1).
 pub fn message(kind: i32, text: &str) -> i32 {
     unsafe { gm8_message(kind, text.as_ptr(), text.len()) }
+}
+
+/// get_string/get_integer: the page is given the prompt and the default (joined by a NUL) and answers
+/// with a string; None if it cancelled (GM8 then returns the default).
+pub fn ask_string(prompt: &str, default: &str) -> Option<String> {
+    let text = format!("{}\0{}", prompt, default);
+    if unsafe { gm8_message(2, text.as_ptr(), text.len()) } == 0 {
+        return None
+    }
+    let mut out = vec![0u8; 1024];
+    loop {
+        let n = unsafe { gm8_message_answer(out.as_mut_ptr(), out.len()) };
+        if n < 0 {
+            return None
+        }
+        let n = n as usize;
+        if n <= out.len() {
+            out.truncate(n);
+            return Some(String::from_utf8_lossy(&out).into_owned())
+        }
+        out.resize(n, 0);
+    }
 }

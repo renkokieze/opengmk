@@ -5,8 +5,9 @@
 //   canvas        the <canvas> the game draws on and reads input from
 //   gm8BaseUrl    where the game's files are served (ends with '/')
 //   gm8Manifest   { files: ['SPOOKY.exe', 'DATA/TEX/a.png', ...] } relative to gm8BaseUrl
-//   gm8OnMessage  optional (kind, text) => answer | Promise, for show_message (0), show_question (1),
-//                 get_string (2); without it messages are logged and answered with 1 / ''
+//   gm8OnMessage  optional (kind, text, default) => answer | Promise, for show_message (0), show_question
+//                 (1: truthy = yes), get_string/get_integer (2: a string, null = cancel); without it messages
+//                 are logged and answered with 1 / the default
 //   gm8Prefetch   false to only fetch files when the game opens them (default: when the game opens a file,
 //                 the rest of its folder is fetched in the background)
 // The game's folder is /game; files the game writes that aren't its own go to /save (IndexedDB).
@@ -353,13 +354,29 @@ addToLibrary({
   gm8_message__deps: ['$GM8', '$UTF8ToString'],
   gm8_message__async: true,
   gm8_message: async (kind, ptr, len) => {
-    const text = UTF8ToString(ptr, len);
+    let text = UTF8ToString(ptr, len, true), def = '';   // (true: on past the NUL)
+    if (kind === 2) {   // get_string: "prompt\0default", answered with a string (null = cancelled)
+      const i = text.indexOf('\0');
+      if (i >= 0) { def = text.slice(i + 1); text = text.slice(0, i); }
+    }
     GM8.releaseAll();
-    let answer = 1;
+    let answer = kind === 2 ? def : 1;
     if (Module.gm8OnMessage) {
-      try { answer = await Module.gm8OnMessage(kind, text); } catch (e) { err(`gm8: message: ${e}`); }
+      try { answer = await Module.gm8OnMessage(kind, text, def); } catch (e) { err(`gm8: message: ${e}`); }
+    }
+    GM8.releaseAll();   // keys used on the box mustn't reach the game as held
+    if (kind === 2) {
+      if (answer == null || answer === false) return 0;
+      GM8.answer = String(answer);
+      return 1;
     }
     return answer === false ? 0 : (answer | 0) || (answer === 0 ? 0 : 1);
+  },
+  gm8_message_answer__deps: ['$GM8'],
+  gm8_message_answer: (out, cap) => {
+    const bytes = new TextEncoder().encode(GM8.answer ?? '');
+    if (bytes.length <= cap) HEAPU8.set(bytes, out);
+    return bytes.length;
   },
 
   gm8_audio_sample_rate__deps: ['$GM8'],
@@ -388,9 +405,16 @@ addToLibrary({
     const a = GM8.audio;
     if (!a || a.silent || !a.node || frames <= 0) return;
     const chunk = HEAPF32.slice(ptr >> 2, (ptr >> 2) + frames * 2);
+    // The mixer only sums the game's sounds; a few loud ones together pass 1 (measured 1.3-1.6), which
+    // the output would hard-clip. A soft knee above KNEE bends them into (KNEE, 1) instead.
+    const KNEE = 0.8, ROOM = 1 - KNEE;
     let peak = 0;
-    for (let i = 0; i < chunk.length; i += 16) { const v = Math.abs(chunk[i]); if (v > peak) peak = v; }
-    a.peak = Math.max(a.peak || 0, peak);   // loudest sample so far (tests read it)
+    for (let i = 0; i < chunk.length; i++) {
+      const v = chunk[i], m = Math.abs(v);
+      if (m > peak) peak = m;
+      if (m > KNEE) chunk[i] = Math.sign(v) * (KNEE + ROOM * Math.tanh((m - KNEE) / ROOM));
+    }
+    a.peak = Math.max(a.peak || 0, peak);   // loudest mixed sample so far, before the knee (tests read it)
     a.node.port.postMessage(chunk, [chunk.buffer]);
     a.pushed += frames;
   },
