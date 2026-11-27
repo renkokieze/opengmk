@@ -91,7 +91,7 @@
         set('Running');
         gm8.state = 'running';
         show('');
-        canvas.focus();
+        if (solo) canvas.focus();   // (in a frame, the keys are the embedding page's: focus stays there)
         Module.callMain(['/game/' + exe]);
       } catch (e) {
         console.error(e);
