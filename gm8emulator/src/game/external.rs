@@ -58,6 +58,13 @@ impl ExternalManager {
         if let Some(dummy) = self.should_dummy(&signature) {
             return Ok(Call::Dummy(dummy))
         }
+        // No DLLs in the browser: every external returns 0 or "" (SurfaceFix.dll's calls are all fine with that)
+        #[cfg(target_os = "emscripten")]
+        return Ok(Call::Dummy(match signature.type_return {
+            dll::ValueType::Real => gml::Value::Real(0.into()),
+            dll::ValueType::Str => gml::Value::Str("".into()),
+        }));
+        #[allow(unreachable_code)]
         if cfg!(all(target_os = "windows", target_arch = "x86")) {
             Ok(Call::Native(self.native_manager.define(&signature)?))
         } else {

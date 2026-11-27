@@ -168,19 +168,31 @@ impl Game {
         unimplemented!("Called unimplemented kernel function display_reset")
     }
 
-    pub fn display_mouse_get_x(&self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 0
-        unimplemented!("Called unimplemented kernel function display_mouse_get_x")
+    // Display mouse: the browser build keeps a virtual one (pointer lock movement, for mouse look);
+    // elsewhere it's the window mouse offset by the window's (spoofed) position.
+    fn display_mouse(&self) -> (i32, i32) {
+        #[cfg(target_os = "emscripten")]
+        return crate::web::display_mouse();
+        #[allow(unreachable_code)]
+        (self.input.mouse_x() + self.window_offset_spoof.0, self.input.mouse_y() + self.window_offset_spoof.1)
     }
 
-    pub fn display_mouse_get_y(&self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 0
-        unimplemented!("Called unimplemented kernel function display_mouse_get_y")
+    pub fn display_mouse_get_x(&self, args: &[Value]) -> gml::Result<Value> {
+        expect_args!(args, [])?;
+        Ok(self.display_mouse().0.into())
     }
 
-    pub fn display_mouse_set(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 2
-        unimplemented!("Called unimplemented kernel function display_mouse_set")
+    pub fn display_mouse_get_y(&self, args: &[Value]) -> gml::Result<Value> {
+        expect_args!(args, [])?;
+        Ok(self.display_mouse().1.into())
+    }
+
+    pub fn display_mouse_set(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (x, y) = expect_args!(args, [int, int])?;
+        #[cfg(target_os = "emscripten")]
+        crate::web::display_mouse_set(x, y);
+        self.input.mouse_move_to((x - self.window_offset_spoof.0, y - self.window_offset_spoof.1));
+        Ok(Default::default())
     }
 
     pub fn window_set_visible(&mut self, args: &[Value]) -> gml::Result<Value> {
@@ -446,9 +458,12 @@ impl Game {
         Ok(self.input.mouse_y().into())
     }
 
-    pub fn window_mouse_set(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 2
-        unimplemented!("Called unimplemented kernel function window_mouse_set")
+    pub fn window_mouse_set(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (x, y) = expect_args!(args, [int, int])?;
+        #[cfg(target_os = "emscripten")]
+        crate::web::window_mouse_set(x, y);
+        self.input.mouse_move_to((x, y));
+        Ok(Default::default())
     }
 
     pub fn window_view_mouse_get_x(&self, _args: &[Value]) -> gml::Result<Value> {
@@ -6574,8 +6589,9 @@ impl Game {
     pub fn ini_open(&mut self, args: &[Value]) -> gml::Result<Value> {
         let name = expect_args!(args, [bytes])?;
         let name_str = self.decode_str(name.as_ref());
-        if file::file_exists(&file::to_path(&name_str)) {
-            match ini::Ini::load_from_file(name_str.as_ref()) {
+        let name_path = file::to_path(&name_str);
+        if file::file_exists(&name_path) {
+            match ini::Ini::load_from_file(name_path.as_ref()) {
                 Ok(ini) => {
                     self.open_ini = Some((ini, name));
                     Ok(Default::default())
@@ -6591,7 +6607,7 @@ impl Game {
     pub fn ini_close(&mut self, args: &[Value]) -> gml::Result<Value> {
         expect_args!(args, [])?;
         match self.open_ini.as_ref() {
-            Some((ini, path)) => match ini.write_to_file(self.decode_str(path.as_ref()).as_ref()) {
+            Some((ini, path)) => match ini.write_to_file(file::to_path(self.decode_str(path.as_ref()).as_ref()).as_ref()) {
                 Ok(()) => {
                     self.open_ini = None;
                     Ok(Default::default())
@@ -6852,14 +6868,27 @@ impl Game {
         unimplemented!("Called unimplemented kernel function show_text")
     }
 
-    pub fn show_message(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 1
-        unimplemented!("Called unimplemented kernel function show_message")
+    // Message boxes don't block here: the text is logged (and in the browser handed to the page,
+    // which may wait for the player before answering).
+    fn message_box(&mut self, kind: i32, text: &str) -> i32 {
+        println!("[{}] {}", ["show_message", "show_question", "get_string"][kind.clamp(0, 2) as usize], text);
+        #[cfg(target_os = "emscripten")]
+        return crate::web::message(kind, text);
+        #[allow(unreachable_code)]
+        1
     }
 
-    pub fn show_question(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 1
-        unimplemented!("Called unimplemented kernel function show_question")
+    pub fn show_message(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let text = expect_args!(args, [any])?;
+        let text = self.decode_str(text.repr().as_ref()).into_owned();
+        self.message_box(0, &text);
+        Ok(Default::default())
+    }
+
+    pub fn show_question(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let text = expect_args!(args, [any])?;
+        let text = self.decode_str(text.repr().as_ref()).into_owned();
+        Ok((self.message_box(1, &text) != 0).into())
     }
 
     pub fn show_error(&mut self, args: &[Value]) -> gml::Result<Value> {
@@ -6942,9 +6971,11 @@ impl Game {
         unimplemented!("Called unimplemented kernel function draw_highscore")
     }
 
-    pub fn show_message_ext(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 4
-        unimplemented!("Called unimplemented kernel function show_message_ext")
+    pub fn show_message_ext(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (text, _b1, _b2, _b3) = expect_args!(args, [any, any, any, any])?;
+        let text = self.decode_str(text.repr().as_ref()).into_owned();
+        self.message_box(0, &text);
+        Ok(1.into())
     }
 
     pub fn message_background(&mut self, _args: &[Value]) -> gml::Result<Value> {
@@ -7041,14 +7072,19 @@ impl Game {
         unimplemented!("Called unimplemented kernel function show_menu_pos")
     }
 
-    pub fn get_integer(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 2
-        unimplemented!("Called unimplemented kernel function get_integer")
+    // Input boxes answer with their default.
+    pub fn get_integer(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (text, default) = expect_args!(args, [any, any])?;
+        let text = self.decode_str(text.repr().as_ref()).into_owned();
+        self.message_box(2, &text);
+        Ok(default)
     }
 
-    pub fn get_string(&mut self, _args: &[Value]) -> gml::Result<Value> {
-        // Expected arg count: 2
-        unimplemented!("Called unimplemented kernel function get_string")
+    pub fn get_string(&mut self, args: &[Value]) -> gml::Result<Value> {
+        let (text, default) = expect_args!(args, [any, any])?;
+        let text = self.decode_str(text.repr().as_ref()).into_owned();
+        self.message_box(2, &text);
+        Ok(default)
     }
 
     pub fn get_color(&mut self, _args: &[Value]) -> gml::Result<Value> {
@@ -7723,7 +7759,7 @@ impl Game {
             for (src, dest) in args.iter().zip(new_args.iter_mut()) {
                 *dest = src.clone();
             }
-            match std::fs::read(self.decode_str(path.as_ref()).as_ref()) {
+            match std::fs::read(file::to_path(self.decode_str(path.as_ref()).as_ref()).as_ref()) {
                 Ok(code) => {
                     new_args[0] = code.into();
                     self.execute_string(context, &new_args)
@@ -7742,9 +7778,13 @@ impl Game {
             {
                 self.window.hwnd() as u64 as f64
             }
-            #[cfg(unix)]
+            #[cfg(all(unix, not(target_os = "emscripten")))]
             {
                 self.window.xid()
+            }
+            #[cfg(target_os = "emscripten")]
+            {
+                1.0
             }
         }.into())
     }
@@ -9139,7 +9179,7 @@ impl Game {
 
     pub fn sound_add(&mut self, args: &[Value]) -> gml::Result<Value> {
         let (fname, kind, preload) = expect_args!(args, [string, int, bool])?;
-        let path_buf = std::path::PathBuf::from(fname.as_ref());
+        let path_buf = std::path::PathBuf::from(file::to_path(fname.as_ref()).as_ref());
         let data = match std::fs::read(&path_buf) {
             Ok(b) => b.into_boxed_slice(),
             Err(_) => return Ok((-1).into()),
@@ -9173,7 +9213,7 @@ impl Game {
             sound.gml_preload = f64::from(u8::from(preload)).into();
 
             if matches!(sound.handle, asset::sound::FileType::None) {
-                let path_buf = std::path::PathBuf::from(fname.as_ref());
+                let path_buf = std::path::PathBuf::from(file::to_path(fname.as_ref()).as_ref());
                 let data = match std::fs::read(&path_buf) {
                     Ok(b) => b.into_boxed_slice(),
                     Err(_) => return Ok(0.into()),

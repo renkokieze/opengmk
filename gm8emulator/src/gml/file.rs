@@ -92,8 +92,15 @@ where
 }
 
 /// Converts a GML string into a valid filepath by replacing backslashes with file separators
+#[cfg(not(target_os = "emscripten"))]
 pub fn to_path(path: &str) -> std::borrow::Cow<str> {
     path.replace("\\", std::path::MAIN_SEPARATOR_STR).into()
+}
+
+/// Browser: also finds the file whatever its letter case, fetching it from the game's server if needed.
+#[cfg(target_os = "emscripten")]
+pub fn to_path(path: &str) -> std::borrow::Cow<str> {
+    crate::web::resolve_path(path).into()
 }
 
 impl TextHandle {

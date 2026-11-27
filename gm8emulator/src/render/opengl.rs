@@ -17,16 +17,25 @@ pub mod gl {
 }
 use gl::types::{GLchar, GLenum, GLint, GLsizei, GLuint};
 
+#[cfg(not(target_os = "emscripten"))]
+type GlApi = gl::Gl;
+#[cfg(target_os = "emscripten")]
+type GlApi = webgl::compat::Gl;
+
 #[cfg(target_os = "windows")]
 mod wgl;
 #[cfg(target_os = "windows")]
 mod wgl_ffi;
 #[cfg(target_os = "windows")]
 use wgl as native_gl;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "emscripten")))]
 pub mod glx;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "emscripten")))]
 use glx as native_gl;
+#[cfg(target_os = "emscripten")]
+mod webgl;
+#[cfg(target_os = "emscripten")]
+use webgl as native_gl;
 
 macro_rules! shader_file {
     ($path: expr) => {
@@ -169,7 +178,7 @@ impl RenderState {
 
 pub struct RendererImpl {
     imp: native_gl::PlatformImpl,
-    gl: gl::Gl,
+    gl: GlApi,
     //program: GLuint,
     //vao: GLuint,
     atlas_packers: Vec<DensePacker>,
@@ -209,8 +218,15 @@ struct Framebuffer {
     pub fbo: GLuint,
 }
 
+#[cfg(not(target_os = "emscripten"))]
 static VERTEX_SHADER_SOURCE: &[u8] = shader_file!("glsl/vertex.glsl");
+#[cfg(not(target_os = "emscripten"))]
 static FRAGMENT_SHADER_SOURCE: &[u8] = shader_file!("glsl/fragment.glsl");
+// GLSL ES 3.00 versions of the same shaders for WebGL 2
+#[cfg(target_os = "emscripten")]
+static VERTEX_SHADER_SOURCE: &[u8] = shader_file!("glsl/vertex_es.glsl");
+#[cfg(target_os = "emscripten")]
+static FRAGMENT_SHADER_SOURCE: &[u8] = shader_file!("glsl/fragment_es.glsl");
 
 unsafe fn shader_info_log(gl: &gl::Gl, name: &str, id: GLuint) -> String {
     let mut info_len: GLint = 0;
@@ -396,7 +412,7 @@ impl RendererImpl {
             let imp = native_gl::PlatformImpl::new(connection, window)?;
 
             // gl function pointers
-            let gl = gl::Gl::load_with(native_gl::PlatformImpl::get_function_loader()?);
+            let gl = GlApi::load_with(native_gl::PlatformImpl::get_function_loader()?);
             native_gl::PlatformImpl::clean_function_loader();
 
             // debug print
@@ -408,8 +424,9 @@ impl RendererImpl {
             let mut v_min: GLint = 0;
             gl.GetIntegerv(gl::MAJOR_VERSION, &mut v_maj);
             gl.GetIntegerv(gl::MINOR_VERSION, &mut v_min);
+            // WebGL 2 reports 3.0 (it's GLES 3.0)
             assert!(
-                (v_maj == OPENGL_VERSION.0 && v_min >= OPENGL_VERSION.1) || v_maj > OPENGL_VERSION.0,
+                cfg!(target_os = "emscripten") || (v_maj == OPENGL_VERSION.0 && v_min >= OPENGL_VERSION.1) || v_maj > OPENGL_VERSION.0,
                 "OpenGL version {}.{} or later is required, but found version {}.{}",
                 OPENGL_VERSION.0,
                 OPENGL_VERSION.1,

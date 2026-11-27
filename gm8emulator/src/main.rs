@@ -13,6 +13,8 @@ mod render;
 mod tile;
 mod types;
 mod util;
+#[cfg(target_os = "emscripten")]
+mod web;
 
 use game::{
     savestate::{self, SaveState},
@@ -83,7 +85,8 @@ fn xmain() -> i32 {
     }
 
     let strict = matches.opt_present("s");
-    let multithread = !matches.opt_present("t");
+    // no threads in the browser build
+    let multithread = !matches.opt_present("t") && !cfg!(target_os = "emscripten");
     let spoof_time = !matches.opt_present("r");
     let capture_recording = matches.opt_present("c");
     let frame_limit_at = matches
@@ -216,6 +219,10 @@ fn xmain() -> i32 {
             return EXIT_FAILURE;
         },
     };
+    drop(file);
+    // the exe's bytes live in the page's memory file system too: keep only an empty file there
+    #[cfg(target_os = "emscripten")]
+    let _ = fs::write(file_path, []);
 
     let absolute_path = match file_path.canonicalize() {
         Ok(p) => p,

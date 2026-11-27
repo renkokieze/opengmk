@@ -597,7 +597,7 @@ impl Game {
         let window_icons = !settings.dont_show_buttons;
 
         let connection = ramen::connection::Connection::new()?;
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "emscripten")))]
         unsafe {
             let display = connection.xdisplay();
             let screen = connection.xscreenid();
@@ -626,7 +626,7 @@ impl Game {
             });
 
         // if unix... pass visual...
-        #[cfg(unix)]
+        #[cfg(all(unix, not(target_os = "emscripten")))]
         unsafe {
             let glx = crate::render::opengl::glx::GLX.as_ref().unwrap();
             builder = builder.depth(glx.depth).visual(glx.visual);
@@ -2256,10 +2256,16 @@ impl Game {
             }
             self.frame_counter += 1;
 
+            #[cfg(target_os = "emscripten")]
+            self.audio.pump();
+
             if let (Some(time), true) = (duration.checked_sub(diff), self.frame_limiter) {
                 gml::datetime::sleep(time);
                 time_now += duration;
             } else {
+                // the browser needs control back every frame, even when the game runs late
+                #[cfg(target_os = "emscripten")]
+                crate::web::yield_now();
                 time_now = Instant::now();
             }
         }

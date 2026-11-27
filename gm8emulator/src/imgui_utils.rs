@@ -1,4 +1,5 @@
 use crate::types::Colour;
+#[cfg(not(target_os = "emscripten"))]
 use clipboard::{ClipboardContext, ClipboardProvider};
 use imgui::{self, ImColor32, TableColumnSetup, WindowToken};
 
@@ -358,6 +359,15 @@ impl IoCustomFunctions for imgui::Io {
     }
 }
 pub struct EmuClipboardProvider;
+#[cfg(target_os = "emscripten")]
+impl imgui::ClipboardBackend for EmuClipboardProvider {
+    fn get(&mut self) -> Option<String> {
+        None
+    }
+
+    fn set(&mut self, _value: &str) {}
+}
+#[cfg(not(target_os = "emscripten"))]
 impl imgui::ClipboardBackend for EmuClipboardProvider {
     fn get(&mut self) -> Option<String> {
         if let Ok(ctx) = ClipboardProvider::new() {

@@ -1,0 +1,161 @@
+<!doctype html>
+<!--
+  A GameMaker 8 game in the browser: OpenGMK's gm8emulator built to WebAssembly (web/build.sh),
+  running the game's own .exe. The page that embeds this (in a frame) reads #canvas and drives the
+  game through window.gm8; opened on its own it works as a plain player (click to start).
+
+  ?base=<url>  where the game's files are (default "game/"): <base>gm8-manifest.json lists them
+               (web/make-manifest.mjs), <base><exe> is the game. Files are fetched when the game
+               opens them, so only what's used is downloaded.
+  ?exe=<name>  the game's .exe inside base (default SPOOKY.exe)
+  ?autostart   start as soon as the runtime is ready (tests; sound needs a click unless the
+               browser allows autoplay)
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>GameMaker 8</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { display: block; outline: none; }
+  body.solo { display: flex; align-items: center; justify-content: center; }
+  body.solo canvas { max-width: 100vw; max-height: 100vh; image-rendering: pixelated; }
+  #msg { position: fixed; left: 0; right: 0; bottom: 8px; text-align: center; color: #aaa; font: 13px sans-serif; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="canvas" width="640" height="480" tabindex="-1"></canvas>
+<div id="msg"></div>
+<script>
+  const params = new URLSearchParams(location.search);
+  let base = params.get('base') || 'game/';
+  if (!base.endsWith('/')) base += '/';
+  const exe = params.get('exe') || 'SPOOKY.exe';
+  const canvas = document.getElementById('canvas');
+  const solo = window.parent === window;
+  if (solo) document.body.classList.add('solo');
+  const msg = document.getElementById('msg');
+  const show = (s) => { if (solo) msg.textContent = s; };
+
+  // state: 'loading' (the runtime), 'ready' (call start), 'starting' (fetching the game),
+  // 'running', 'exited', 'failed' (see status)
+  const gm8 = window.gm8 = {
+    state: 'loading',
+    status: 'Loading',
+    canvas,
+    volume: 1,
+    // bytes of the game's .exe fetched so far, and its size (while starting)
+    progress: { loaded: 0, total: 0 },
+    setVolume(v) {
+      gm8.volume = v;
+      Module.gm8Volume = v;
+      const a = lib()?.audio;
+      if (a && a.gain) a.gain.gain.value = v;
+    },
+    // input the embedding page sends (keys also work as KeyboardEvents on #canvas)
+    key(code, down) { return gm8.state === 'running' && lib().key(code, down); },
+    clearKeys() { if (gm8.state === 'running') lib().releaseAll(); },
+    mouseBy(dx, dy) { if (gm8.state === 'running') lib().mouseBy(dx, dy); },     // relative (mouse look)
+    mouseAt(x, y) { if (gm8.state === 'running') lib().mouseAt(x, y); },        // canvas pixels
+    mouseButton(b, down) { if (gm8.state === 'running') lib().mouseButton(b, down); }, // 0 left 1 middle 2 right
+    wheel(dy) { if (gm8.state === 'running') lib().wheel(dy); },
+    // show_message (kind 0), show_question (1), get_string (2): return the answer or a Promise of it.
+    // Unset: logged, answered 1 (yes) / the default text.
+    onmessage: null,
+    // how much of the game's files came over the network
+    stats() { const l = lib(); return l ? { files: l.fetched, bytes: l.fetchedBytes } : null; },
+    async start() {
+      if (gm8.state !== 'ready') return;
+      gm8.state = 'starting';
+      try {
+        const l = lib();
+        l.initAudio();
+        l.unlockAudio();
+        set('Fetching the file list');
+        const r = await fetch(base + 'gm8-manifest.json');
+        if (!r.ok) throw new Error(`gm8-manifest.json: HTTP ${r.status}`);
+        const manifest = await r.json();
+        await saves();
+        set(`Fetching ${exe}`);
+        const data = await fetchWithProgress(base + exe);
+        const FS = Module.FS;
+        try { FS.mkdir('/game'); } catch {}
+        FS.writeFile('/game/' + exe, data);
+        FS.chdir('/game');
+        l.setManifest(manifest.files.filter((f) => f.toLowerCase() !== exe.toLowerCase()));
+        set('Running');
+        gm8.state = 'running';
+        show('');
+        canvas.focus();
+        Module.callMain(['/game/' + exe]);
+      } catch (e) {
+        console.error(e);
+        fail(e.message || String(e));
+      }
+    },
+  };
+  const lib = () => Module.gm8Lib;
+  const set = (s) => { gm8.status = s; show(s); };
+  const fail = (why) => { gm8.state = 'failed'; set(why); };
+
+  async function fetchWithProgress(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    const total = +r.headers.get('content-length') || 0;
+    gm8.progress = { loaded: 0, total };
+    if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+    const out = new Uint8Array(total);
+    const reader = r.body.getReader();
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > out.length) throw new Error(`${url}: longer than its content-length`);
+      out.set(value, at);
+      at += value.length;
+      gm8.progress.loaded = at;
+      show(`Fetching ${exe} ${Math.round(at / total * 100)}%`);
+    }
+    return at === total ? out : out.subarray(0, at);
+  }
+
+  // Files the game writes that aren't its own (its save) live under /save, in IndexedDB.
+  async function saves() {
+    const FS = Module.FS;
+    try { FS.mkdir('/save'); } catch {}
+    try {
+      FS.mount(Module.IDBFS || FS.filesystems.IDBFS, { autoPersist: true }, '/save');
+      await new Promise((res, rej) => FS.syncfs(true, (e) => (e ? rej(e) : res())));
+    } catch (e) {
+      console.warn('gm8: saves will only last this session', e);
+    }
+  }
+
+  var Module = {
+    noInitialRun: true,
+    canvas,
+    gm8BaseUrl: new URL(base, location.href).href,
+    gm8Volume: 1,
+    gm8OnMessage: (kind, text) => {
+      console.log(`[gm8 ${['message', 'question', 'get_string'][kind] || kind}] ${text}`);
+      return gm8.onmessage ? gm8.onmessage(kind, text) : 1;
+    },
+    gm8PointerLock: solo,
+    print: (s) => console.log('[gm8]', s),
+    printErr: (s) => console.warn('[gm8]', s),
+    setStatus: (s) => { if (s && gm8.state === 'loading') set(s); },
+    onAbort: (why) => fail(`Aborted: ${why}`),
+    onExit: (code) => { gm8.state = 'exited'; set(`Exited (${code})`); },
+    onRuntimeInitialized: () => {
+      gm8.state = 'ready';
+      set(solo ? 'Click to start' : 'Ready');
+      if (params.has('autostart')) gm8.start();
+      else if (solo) canvas.addEventListener('click', () => gm8.start(), { once: true });
+    },
+  };
+  if (typeof WebAssembly.Suspending !== 'function') fail('This browser lacks WebAssembly JSPI');
+</script>
+<script async src="gm8emulator.js"></script>
+</body>
+</html>

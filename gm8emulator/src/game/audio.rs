@@ -89,7 +89,56 @@ impl Source for InterprocessSource {
     fn reset(&mut self) {}
 }
 
+#[cfg(target_os = "emscripten")]
+unsafe extern "C" {
+    fn gm8_audio_sample_rate() -> i32;
+    fn gm8_audio_wanted() -> i32;
+    fn gm8_audio_push(samples: *const f32, frames: i32);
+}
+
 impl AudioManager {
+    /// Browser: no audio thread. The mixer is kept here and `pump` feeds the page's AudioWorklet each frame.
+    #[cfg(target_os = "emscripten")]
+    pub fn new(do_output: bool, _capture_audio: bool) -> Self {
+        let sample_rate = SampleRate::new(unsafe { gm8_audio_sample_rate() }.clamp(8000, 192000) as u32).unwrap();
+        let channel_count = udon::source::consts::CH_STEREO;
+        let global_volume = Arc::new(AtomicU32::from(1.0f32.to_bits()));
+        let (mixer, mixer_handle) = Mixer::new(sample_rate, channel_count, global_volume.clone());
+        Self {
+            mixer: Some(mixer),
+            sample_sender: None,
+            mixer_handle,
+            mixer_channel_count: channel_count,
+            mixer_sample_rate: sample_rate,
+            do_output,
+            global_volume,
+            end_times: HashMap::new(),
+            multimedia_end: None,
+            audio_recorder: None,
+        }
+    }
+
+    /// Browser: mixes as many frames as the page asks for (it keeps ~100 ms queued) and hands them over.
+    #[cfg(target_os = "emscripten")]
+    pub fn pump(&mut self) {
+        thread_local! {
+            static BUF: std::cell::RefCell<Vec<Sample>> = std::cell::RefCell::new(Vec::new());
+        }
+        let frames = unsafe { gm8_audio_wanted() };
+        if frames <= 0 {
+            return
+        }
+        if let Some(mixer) = &mut self.mixer {
+            BUF.with(|buf| {
+                let mut buf = buf.borrow_mut();
+                buf.resize(frames as usize * usize::from(self.mixer_channel_count.get()), 0.0);
+                mixer.write_samples(&mut buf);
+                unsafe { gm8_audio_push(buf.as_ptr(), frames) };
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "emscripten"))]
     pub fn new(do_output: bool, capture_audio: bool) -> Self {
         // TODO: not all these unwraps
         let session = Session::new(Api::SoundIo).unwrap();

@@ -3,7 +3,10 @@ use time::{OffsetDateTime, PrimitiveDateTime, UtcOffset};
 
 /// Sleep for T minus 1 millisecond, and busywait for the rest of the duration.
 pub fn sleep(dur: std::time::Duration) {
+    #[cfg(target_os = "emscripten")]
+    return crate::web::sleep(dur);
     // TODO: find a more precise way to sleep?
+    #[allow(unreachable_code)]
     let begin = std::time::Instant::now();
     if let Some(sleep_time) = dur.checked_sub(std::time::Duration::from_millis(1)) {
         std::thread::sleep(sleep_time);
