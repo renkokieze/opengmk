@@ -57,3 +57,49 @@ sensible defaults (no DLLs on the web). Also `sleep` (3), screen_redraw, game_lo
 
 ## Progress
 (append dated notes here: what works, what's left, how to build and run)
+
+### 2026-11-27
+Steps 1-3 done: SPOOKY.exe runs in headless Edge 158 from splash to menu to the first 3D room
+(room 17), with walking, mouse look and sound, and no panics.
+
+Build (Git Bash, emsdk 7.0.1, Rust target wasm32-unknown-emscripten, about 3 min, 2 jobs, no LTO):
+`source ../opengmk-test/env.sh && sh web/build.sh` writes web/out/ with gm8emulator.js (185 KB),
+gm8emulator.wasm (3.8 MB) and player.html (7 KB). Use ASSERTIONS=0 for a smaller build and FULL=1 for
+thin LTO. env.sh puts emcc on PATH and sets
+CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER/CC to emcc.exe.
+
+Manifest: `node web/make-manifest.mjs <game dir> <out>/gm8-manifest.json save_data_main.ini` lists
+672 files. The page fetches a file when the game opens it, plus the rest of that folder, 6 at a time.
+Paths that aren't in the manifest go to /save, which is IDBFS and persisted, so the game's
+save_data_main.ini lands there.
+
+Run: opengmk-test/server.mjs serves web/out at /, the game folder at /game/ and the manifest. Then
+run `node drive.mjs steps-play.json <shots dir>` (headless Edge plus puppeteer-core). Keys to the
+game: Space, Space (splashes), E (story), E (start), E (PLAY), S, E (NEW GAME), E (controls),
+then room 17.
+
+How it's built:
+- JSPI (-sJSPI). Rust calls async JS imports for file fetches and message boxes.
+- web/gm8web.lib.js holds the window, input, WebGL2, files and AudioWorklet code.
+- ramen's web platform replaces winit/Win32.
+- The mixer is pumped from the frame loop.
+
+Upstream bugs fixed (these affect native too):
+- RenderState's fog_colour lacked std140 padding. WebGL refused the uniform buffer with "buffer too
+  small".
+- keyboard_set_map was stored but never applied to key presses.
+- display_set_size, action_splash_web and action_highscore_show were unimplemented!() and panicked.
+  They are now no-ops; the highscore table is still a TODO.
+
+Measured:
+- To room 17: 532 files, 96.5 MB fetched.
+- wasm heap 470 MB. JS heap about 95 MB, mostly MEMFS copies of the fetched files.
+- Audio context running, pushed equals played.
+
+Left:
+- FPS isn't measured.
+- The highscore window isn't implemented.
+- show_message/get_string are answered by Module.gm8OnMessage, which defaults to 1 or the default
+  text; untested in game.
+- Needs JSPI: Chrome/Edge have it, Firefox and Safari may not.
+- MEMFS keeps every fetched file in JS memory. It could drop big sounds once they're decoded.

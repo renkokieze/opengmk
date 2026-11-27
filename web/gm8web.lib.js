@@ -74,7 +74,6 @@ addToLibrary({
       const c = Module.canvas;
       GM8.mouse.x = Math.max(0, Math.min(c.width - 1, Math.round(x)));
       GM8.mouse.y = Math.max(0, Math.min(c.height - 1, Math.round(y)));
-      GM8.display.x = GM8.mouse.x; GM8.display.y = GM8.mouse.y;
       GM8.push(3, GM8.mouse.x, GM8.mouse.y);
     },
     // relative movement (pointer lock, or the page's own mouse look)
@@ -109,8 +108,9 @@ addToLibrary({
         });
       }
       c.addEventListener('mousemove', (e) => {
+        // the display mouse (mouse look) always follows the movement; the window mouse is the pointer
         if (locked()) GM8.mouseBy(e.movementX, e.movementY);
-        else GM8.mouseAt(...at(e));
+        else { GM8.display.x += e.movementX; GM8.display.y += e.movementY; GM8.mouseAt(...at(e)); }
       });
       c.addEventListener('mousedown', (e) => {
         c.focus();

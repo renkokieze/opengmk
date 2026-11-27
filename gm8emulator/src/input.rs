@@ -1138,6 +1138,8 @@ impl Input {
     }
 
     pub fn button_press(&mut self, code: u8, store_cur_prev: bool) {
+        // keyboard_set_map: GM8 turns the key into its mapped key as it arrives
+        let code = self.button_remap[code as usize];
         let code = VK_FN_INPUT_REMAP[code as usize];
         self.button_state[code as usize] = true;
         self.button_state_press[code as usize] = true;
@@ -1148,6 +1150,8 @@ impl Input {
     }
 
     pub fn button_release(&mut self, code: u8, store_cur_prev: bool) {
+        // keyboard_set_map: GM8 turns the key into its mapped key as it arrives
+        let code = self.button_remap[code as usize];
         let code = VK_FN_INPUT_REMAP[code as usize];
         self.button_state[code as usize] = false;
         self.button_state_release[code as usize] = true;

@@ -97,6 +97,8 @@ struct RenderState {
     fog_enabled: GLBool,
     fog_begin: f32,
     fog_end: f32,
+    // std140 puts the vec4 below on a 16-byte boundary (offset 576, not 564)
+    fog_pad: [u32; 3],
     fog_colour: [f32; 4],
     // end of shader stuff
     end_of_uniform: (),
@@ -145,6 +147,7 @@ impl Default for RenderState {
                 padding: 0,
             }; 8],
             viewproj_matrix: identity_matrix.clone(),
+            fog_pad: [0; 3],
             fog_colour: [0.0; 4],
             end_of_uniform: (),
         }
