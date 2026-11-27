@@ -63,15 +63,15 @@ Steps 1-3 done: SPOOKY.exe runs in headless Edge 158 from splash to menu to the 
 (room 17), with walking, mouse look and sound, and no panics.
 
 Build (Git Bash, emsdk 7.0.1, Rust target wasm32-unknown-emscripten, about 3 min, 2 jobs, no LTO):
-`source ../opengmk-test/env.sh && sh web/build.sh` writes web/out/ with gm8emulator.js (185 KB),
-gm8emulator.wasm (3.8 MB) and player.html (7 KB). Use ASSERTIONS=0 for a smaller build and FULL=1 for
-thin LTO. env.sh puts emcc on PATH and sets
+`source ../opengmk-test/env.sh && sh web/build.sh` writes web/out/ with gm8emulator.js (189,180 B),
+gm8emulator.wasm (3,889,312 B) and player.html (6,751 B), sizes for the default ASSERTIONS=1 no-LTO build.
+ASSERTIONS=0 (smaller) and FULL=1 (thin LTO) are untested. env.sh puts emcc on PATH and sets
 CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_LINKER/CC to emcc.exe.
 
 Manifest: `node web/make-manifest.mjs <game dir> <out>/gm8-manifest.json save_data_main.ini` lists
 672 files. The page fetches a file when the game opens it, plus the rest of that folder, 6 at a time.
-Paths that aren't in the manifest go to /save, which is IDBFS and persisted, so the game's
-save_data_main.ini lands there.
+Paths that aren't in the manifest go to /save (IDBFS, autoPersist), so the game's
+save_data_main.ini lands there. Whether it survives a reload is untested.
 
 Run: opengmk-test/server.mjs serves web/out at /, the game folder at /game/ and the manifest. Then
 run `node drive.mjs steps-play.json <shots dir>` (headless Edge plus puppeteer-core). Keys to the
@@ -93,8 +93,9 @@ Upstream bugs fixed (these affect native too):
 
 Measured:
 - To room 17: 532 files, 96.5 MB fetched.
-- wasm heap 470 MB. JS heap about 95 MB, mostly MEMFS copies of the fetched files.
-- Audio context running, pushed equals played.
+- Upfront download is SPOOKY.exe, 180 MB.
+- wasm heap 470 MB, plus an estimated ~280 MB of MEMFS file copies (exe plus fetched files).
+- Audio context running, pushed equals played (counters only, not heard). Peak 1.3-1.6 > 1, may clip.
 
 Left:
 - FPS isn't measured.
